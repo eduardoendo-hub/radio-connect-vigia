@@ -1,0 +1,77 @@
+# O vigia.
+#
+# **A regra que decide onde ele mora: o vigia não pode morar na casa que ele vigia.**
+# Um monitor rodando no mesmo servidor cala junto no dia em que a máquina cai — que é
+# exatamente o dia em que ele precisava falar. Por isso ele roda aqui, na infraestrutura
+# do GitHub, e não num contêiner nosso.
+#
+# Custa zero, não pede conta nova em serviço nenhum, e o aviso chega por e-mail pelo
+# próprio GitHub — que é o canal escolhido enquanto não há SMTP.
+#
+# **É um começo honesto, não a solução final.** Agendamento do GitHub atrasa em horário
+# de pico: uma queda pode levar de cinco a quinze minutos para virar e-mail. Para uma
+# rádio que ainda não tem plantão noturno isso é aceitável e infinitamente melhor que
+# nada — mas quando houver plantão, isto vira um monitor de verdade.
+name: vigia
+
+on:
+  schedule:
+    # De cinco em cinco minutos, que é o mínimo que o GitHub aceita.
+    #
+    # **É por isto que este repositório é separado e público.** Os repositórios do produto
+    # são privados, e privado tem 2.000 minutos gratuitos de Actions por mês com cobrança
+    # mínima de um minuto por execução — de cinco em cinco minutos seriam 8.640 execuções
+    # e a cota acabaria na primeira semana. Público tem minutos ilimitados.
+    #
+    # Aqui não há código do produto nem segredo nenhum: são quatro chamadas a endereços
+    # que já estão abertos na internet.
+    - cron: '*/5 * * * *'
+  # Para conseguir testar sem esperar o relógio.
+  workflow_dispatch:
+
+jobs:
+  esta-tudo-no-ar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: A API está viva e o produto está funcionando
+        run: |
+          # Três tentativas com pausa. Uma falha isolada é rede, não queda — e alerta que
+          # dispara por soluço perde a confiança de quem recebe em uma semana.
+          for tentativa in 1 2 3; do
+            codigo=$(curl -sS -o /tmp/saude -w '%{http_code}' -m 20 \
+              https://api.radioconnect.technowhub.ai/saude || echo 000)
+            if [ "$codigo" = "200" ]; then
+              echo "saúde ok"
+              cat /tmp/saude
+              exit 0
+            fi
+            echo "tentativa $tentativa: HTTP $codigo"
+            cat /tmp/saude 2>/dev/null || true
+            sleep 20
+          done
+
+          echo "::error::A API do Radio Connect não está saudável (HTTP $codigo)."
+          echo "O corpo da última resposta:"
+          cat /tmp/saude 2>/dev/null || echo "(sem corpo — o servidor não respondeu)"
+          exit 1
+
+      # As duas telas entram separadas de propósito: elas podem cair sozinhas, sem a API
+      # cair junto — deploy quebrado, certificado vencido, proxy sem rota. Foi assim que o
+      # Chatwoot ficou de pé por meia hora sem ninguém conseguir abrir.
+      - name: O aplicativo do ouvinte responde
+        run: |
+          codigo=$(curl -sS -o /dev/null -w '%{http_code}' -m 20 \
+            https://app.radioconnect.technowhub.ai/ || echo 000)
+          [ "$codigo" = "200" ] || { echo "::error::O aplicativo respondeu $codigo"; exit 1; }
+
+      - name: O Studio responde
+        run: |
+          codigo=$(curl -sS -o /dev/null -w '%{http_code}' -m 20 \
+            https://studio.radioconnect.technowhub.ai/ || echo 000)
+          [ "$codigo" = "200" ] || { echo "::error::O Studio respondeu $codigo"; exit 1; }
+
+      - name: O Chatwoot responde
+        run: |
+          codigo=$(curl -sS -o /dev/null -w '%{http_code}' -m 25 \
+            https://chat.radioconnect.technowhub.ai/ || echo 000)
+          [ "$codigo" = "200" ] || { echo "::error::O Chatwoot respondeu $codigo"; exit 1; }
